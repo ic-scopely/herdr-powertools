@@ -1,6 +1,11 @@
 // How long a terminal may be absent from a readable layout before its mark goes.
 const GONE_MS = 10000;
 
+function sameProcess(progress, terminal) {
+  return progress && progress.pid === (terminal.pid ?? null)
+    && progress.foregroundPid === (terminal.foreground?.pid ?? null);
+}
+
 export function settleUnread(state, { marks, agents, terminals, machines, focus, now }) {
   const focusedPane = focus?.pane;
   const visited = focusedPane && state.focus && state.focus !== focusedPane;
@@ -14,15 +19,27 @@ export function settleUnread(state, { marks, agents, terminals, machines, focus,
   const startedWork = new Set();
   for (const [address, terminal] of live) {
     const agent = byAddress.get(address);
-    if (!agent) continue;
-    const process = `${terminal.pid ?? ""}:${terminal.foreground?.pid ?? ""}`;
     const before = state.idle.get(address);
+    if (!agent) {
+      // A live process can briefly disappear from the agents list.
+      if (sameProcess(before, terminal) && (before.pid != null || before.foregroundPid != null)) {
+        idle.set(address, before);
+      }
+      continue;
+    }
+    const progress = marks[address]?.progress;
+    const markedInProcess = sameProcess(progress, terminal);
+    const baseline = markedInProcess ? progress : sameProcess(before, terminal) ? before : null;
     // A new process can report working during startup. Only a departure from
-    // idle (or a completed turn) in the same process counts as new work.
-    if (before?.process === process && (agent.status !== "idle" || terminal.turn > before.turn)) {
+    // idle (or a completed turn) in the same process counts as new work. A turn
+    // already complete when the mark was made cannot clear that mark.
+    const busy = agent.status !== "idle" && (!markedInProcess || agent.status !== "done");
+    if (baseline && (busy || terminal.turn > baseline.turn)) {
       startedWork.add(address);
     }
-    if (agent.status === "idle") idle.set(address, { process, turn: terminal.turn });
+    if (agent.status === "idle") {
+      idle.set(address, { pid: terminal.pid ?? null, foregroundPid: terminal.foreground?.pid ?? null, turn: terminal.turn });
+    }
   }
   state.idle = idle;
 

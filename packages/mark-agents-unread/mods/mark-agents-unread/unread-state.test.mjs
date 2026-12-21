@@ -50,6 +50,42 @@ test("a real new turn clears a mark even if working finishes between renders", (
   assert.deepEqual(view.marks, {});
 });
 
+test("a fresh mark survives the sidebar catching up with an already completed turn", () => {
+  const view = fixture({});
+  view.update({ terminals: [terminal(10, 4)] });
+  const { mark } = functionsFrom(new URL("./unread.js", import.meta.url), {
+    shared: () => view.marks,
+    setShared: (_key, next) => { view.marks = next; },
+    agents: () => [agent("idle")],
+    terminals: () => [terminal(10, 5)],
+  }, ["mark"]);
+  mark("t1");
+  assert.equal(view.marks.t1.progress.turn, 5);
+  view.update({ terminals: [terminal(10, 5)], agents: [agent("done")] });
+  assert.ok(view.marks.t1);
+  view.update({ terminals: [terminal(10, 5)] });
+  assert.ok(view.marks.t1);
+  view.update({ terminals: [terminal(10, 5)], agents: [agent("working")] });
+  assert.deepEqual(Object.keys(view.marks), []);
+});
+
+test("a live process keeps its idle observation while the agent is missing", () => {
+  const view = fixture();
+  view.update();
+  view.update({ agents: [] });
+  assert.ok(view.marks.t1);
+  view.update({ agents: [agent("working")] });
+  assert.deepEqual(view.marks, {});
+});
+
+test("a replacement process does not inherit the missing agent's idle observation", () => {
+  const view = fixture();
+  view.update();
+  view.update({ agents: [], terminals: [terminal(20)] });
+  view.update({ agents: [agent("working")], terminals: [terminal(20)] });
+  assert.ok(view.marks.t1);
+});
+
 test("marking the focused pane does not clear it until a deliberate return", () => {
   const view = fixture({ t1: { left: false } });
   view.update({ focus: markedPane });

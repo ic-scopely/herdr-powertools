@@ -1,12 +1,12 @@
 // Idle agents marked unread, kept in shared "agents.unread":
 //
-//   { address: { left } }   left: another pane has had the focus since the mark
+//   { address: { left, progress? } }   left: another pane has had the focus since the mark
 //
 // The list draws a marked idle agent as done, and so does the spaces sidebar. Herdr's own
 // status doesn't change, so the tab bar and the sounds still treat it as idle. The list drops a mark once it has
-// served (settle() in main.js); the row's dot, its menu and the key command set and clear it.
+// served; the row's dot, its menu and the key command set and clear it.
 
-import { shared, setShared, agents } from "herdr";
+import { shared, setShared, agents, terminals } from "herdr";
 
 export const KEY = "agents.unread";
 
@@ -21,7 +21,12 @@ export const marked = (address) => Boolean(marks()[address]);
 export function mark(address) {
   const a = agents().find((a) => a.address === address);
   if (a?.status !== "idle" || marked(address)) return;
-  setShared(KEY, { ...marks(), [address]: { left: false } });
+  const mark = { left: false };
+  const terminal = terminals().find((t) => t.address === address && t.state === "live");
+  if (Number.isSafeInteger(terminal?.turn) && (terminal.pid != null || terminal.foreground?.pid != null)) {
+    mark.progress = { pid: terminal.pid ?? null, foregroundPid: terminal.foreground?.pid ?? null, turn: terminal.turn };
+  }
+  setShared(KEY, { ...marks(), [address]: mark });
 }
 
 export function unmark(address) {
