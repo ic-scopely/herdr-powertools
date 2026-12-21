@@ -16,14 +16,13 @@ import { agents, terminals, panes, focused, spaces, machines, run, notify, hc, t
 import AgentMenu, { openAgentMenu } from "./agent-menu.js";
 import { byAttention, nextAttention, agentAction } from "./attention.js";
 import { KEY as UNREAD, marks, toggle } from "./unread.js";
+import { settleUnread } from "./unread-state.mjs";
 import { RANK, kidStatus, tree, icon, status, labelsOf, nameUnder, helperChoices, saveHelperChoices, helpersOf, agentRow, subRow } from "./agent-row.js";
 import * as pins from "./agent-pins.js";
 import * as alias from "./alias.js";
 import { TaskReader, TaskView } from "./tasks.js";
 
 const MOD = "mark-agents-unread";
-// How long a marked agent must be missing, its machine's layout readable, before its mark goes.
-const GONE_MS = 10000;
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -84,7 +83,7 @@ export default class Agents extends View {
     // The Idle section starts folded and remembers whether it is open (as sheet-side).
     this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.attentionCycle = {};
-    this.missing = {}; // marked agent -> since when it hasn't been listed
+    this.unreadState = { focus: null, idle: new Map(), missing: new Map() };
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
@@ -230,37 +229,6 @@ export default class Agents extends View {
     openAgentMenu(MOD, a);
   }
 
-  // The unread marks, less the ones that have served: the agent was opened again after the
-  // focus had been elsewhere, it is no longer idle (it says for itself now), or it is gone.
-  // A missing agent may only be unlisted while a layout loads: its mark waits.
-  settle(list, now) {
-    const all = marks();
-    const by = new Map(list.map((a) => [a.address, a]));
-    const at = focused()?.pane;
-    let next = null;
-    for (const [address, m] of Object.entries(all)) {
-      const a = by.get(address);
-      let keep = m;
-      if (!a) {
-        const machine = address.includes("/") ? address.split("/")[0] : null;
-        const ready = machines().some((x) => x.name === machine && x.layout === "ready");
-        // Only time with the layout readable counts.
-        if (!ready) delete this.missing[address];
-        else if (now - (this.missing[address] ??= now) >= GONE_MS) keep = null;
-      } else {
-        delete this.missing[address];
-        if (a.status !== "idle" || (a.focused && m.left)) keep = null;
-        else if (!m.left && !a.focused && at && at !== a.pane) keep = { left: true };
-      }
-      if (keep === m) continue;
-      next ??= { ...all };
-      if (keep) next[address] = keep;
-      else { delete next[address]; delete this.missing[address]; }
-    }
-    if (next) setShared(UNREAD, next);
-    return next ?? all;
-  }
-
   rank(a) {
     return RANK[a.status] ?? 0;
   }
@@ -308,13 +276,17 @@ export default class Agents extends View {
     const core = agents();
     if (!checking()) this.pinWork(asked, core, now, cx);
     const raw = pins.drawn(core, asked, now);
-    const unread = this.settle(raw, now);
+    const all = terminals();
+    const saved = marks();
+    const unread = settleUnread(this.unreadState, {
+      marks: saved, agents: core, terminals: all, machines: machines(), focus: focused(), now,
+    });
+    if (unread !== saved) setShared(UNREAD, unread);
     // A marked idle agent reads as done from here on: its dot, its section, its place.
     let list = raw.map((a) => (a.status === "idle" && unread[a.address] ? { ...a, status: "done", unread: true } : a));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     // Agents by address: a kept helper (one with a pane) is drawn by subRow() with its tasks.
     this.byAddress = new Map(list.map((a) => [a.address, a]));
-    const all = terminals();
     this.migratePins(all);
     const shown = focused()?.agent;
     this.track(list, now);
