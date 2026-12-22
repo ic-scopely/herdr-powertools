@@ -26,7 +26,7 @@ Click the empty ring on an idle agent's row or right-click the row and choose **
 
 Click the dot or choose **Mark as read** to clear the mark. It also clears when you return to the agent after visiting another pane or when the agent starts working again.
 
-Marks stay with their kept terminals across a restart while the agent reopens. Herdr restoring the previous pane's focus keeps its unread mark.
+Marks stay with their kept terminals across a restart while the agent reopens. Herdr restoring the previous pane's focus keeps its unread mark, also when the pane is on another machine that connects later.
 
 The Spaces Sidebar counts a marked agent as done on its space and any folded folder above it. Herdr still treats it as idle for the tab bar and sounds.
 

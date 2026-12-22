@@ -8,12 +8,21 @@ function sameProcess(progress, terminal) {
     && progress.foregroundPid === (terminal.foreground?.pid ?? null);
 }
 
+// The machine in a pane id or a terminal address, null for this computer.
+const machineOf = (id) => id.includes("/") ? id.split("/")[0] : null;
+
 export function settleUnread(state, { marks, agents, terminals, machines, focus, now }) {
   const focusedPane = focus?.pane;
-  const visited = focusedPane && state.focus && state.focus !== focusedPane;
-  if (focusedPane) state.focus = focusedPane;
-
   const ready = new Set(machines.filter((m) => m.layout === "ready").map((m) => m.name));
+  // Herdr restores the last view of a machine when its layout first loads, and that can
+  // move the focus there from another machine. It publishes both in one update, so a
+  // focus change is a visit only if the pane's machine had loaded in an earlier one.
+  // A machine that is no longer listed starts over: Herdr restores its view again.
+  const visited = focusedPane && state.focus && state.focus !== focusedPane
+    && state.loaded.has(machineOf(focusedPane));
+  if (focusedPane) state.focus = focusedPane;
+  state.loaded = new Set(machines.map((m) => m.name).filter((name) => ready.has(name) || state.loaded.has(name)));
+
   const live = new Map(terminals.filter((t) => t.state === "live").map((t) => [t.address, t]));
   const present = new Set(terminals.filter((t) => t.state === "live" || t.state === "lost").map((t) => t.address));
   const byAddress = new Map(agents.map((a) => [a.address, a]));
@@ -47,7 +56,9 @@ export function settleUnread(state, { marks, agents, terminals, machines, focus,
     if (baseline && (busy || terminal.turn > baseline.turn)) {
       startedWork.add(address);
     }
-    if (agent.status === "idle" && !isForegroundShell(terminal)) {
+    // Also with a shell in front: Core can name the shell for as long as the agent runs
+    // (`sh -c`, a script, some PowerShell installs), and new work must still show.
+    if (agent.status === "idle") {
       idle.set(address, { pid: terminal.pid ?? null, foregroundPid: terminal.foreground?.pid ?? null, turn: terminal.turn });
     }
   }
@@ -72,10 +83,13 @@ export function settleUnread(state, { marks, agents, terminals, machines, focus,
         // observed return to shell or a change to the terminal process itself.
         const newTerminalProcess = mark.progress?.pid != null && seenIdle?.pid != null
           && mark.progress.pid !== seenIdle.pid;
-        const rememberProgress = seenIdle && Number.isSafeInteger(seenIdle.turn)
+        // A shell in front may only be there until Core sees the agent, so its PID is never
+        // saved. The old process is still forgotten once its terminal process is gone.
+        const behindShell = isForegroundShell(live.get(address));
+        const rememberProgress = seenIdle && !behindShell && Number.isSafeInteger(seenIdle.turn)
           && (seenIdle.pid != null || seenIdle.foregroundPid != null)
           && (!mark.progress || newTerminalProcess);
-        const releaseProcess = returnedToShell.has(address);
+        const releaseProcess = returnedToShell.has(address) || (newTerminalProcess && behindShell);
         if (left !== mark.left || rememberApp || rememberProgress || releaseProcess) {
           keep = { ...mark, left };
           if (rememberApp) keep.app = app;
@@ -84,8 +98,7 @@ export function settleUnread(state, { marks, agents, terminals, machines, focus,
         }
       }
     } else {
-      const machine = address.includes("/") ? address.split("/")[0] : null;
-      if (!ready.has(machine)) state.missing.delete(address);
+      if (!ready.has(machineOf(address))) state.missing.delete(address);
       else if (state.missing.has(address)) {
         if (now - state.missing.get(address) >= GONE_MS) keep = null;
       } else state.missing.set(address, now);

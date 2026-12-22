@@ -83,7 +83,7 @@ export default class Agents extends View {
     // The Idle section starts folded and remembers whether it is open (as sheet-side).
     this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.attentionCycle = {};
-    this.unreadState = { focus: null, idle: new Map(), missing: new Map() };
+    this.unreadState = { focus: null, loaded: new Set(), idle: new Map(), missing: new Map() };
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};

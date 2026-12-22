@@ -10,7 +10,7 @@ const markedPane = { pane: "p1", terminal: "t1" };
 const otherPane = { pane: "p2", terminal: "t2" };
 
 function fixture(saved = { t1: { left: true } }) {
-  const state = { focus: null, idle: new Map(), missing: new Map() };
+  const state = { focus: null, loaded: new Set(), idle: new Map(), missing: new Map() };
   let current = saved;
   return {
     get marks() { return current; },
@@ -184,6 +184,84 @@ test("marking the focused pane does not clear it until a deliberate return", () 
   view.update({ focus: markedPane });
   assert.deepEqual(view.marks, {});
 });
+
+const remoteAgent = { ...agent("idle"), address: "mac/t1", pane: "mac/p1" };
+const remoteTerminal = { ...terminal(), address: "mac/t1" };
+const remotePane = { pane: "mac/p1", terminal: "mac/t1" };
+const machinesWith = (layout) => [{ name: null, layout: "ready" }, { name: "mac", layout }];
+
+for (const left of [true, false]) {
+  test(`Herdr restoring a remote pane after a local one is not a visit (left: ${left})`, () => {
+    const view = fixture({ "mac/t1": { left } });
+    // The remote terminal can be listed before its machine's layout has loaded.
+    view.update({ focus: otherPane, machines: machinesWith("loading"), agents: [], terminals: [remoteTerminal] });
+    const loaded = { machines: machinesWith("ready"), agents: [remoteAgent], terminals: [remoteTerminal] };
+    view.update({ focus: remotePane, ...loaded });
+    assert.ok(view.marks["mac/t1"]);
+    view.update({ focus: remotePane, ...loaded });
+    assert.ok(view.marks["mac/t1"]);
+    view.update({ focus: otherPane, ...loaded });
+    view.update({ focus: remotePane, ...loaded });
+    assert.deepEqual(view.marks, {});
+  });
+}
+
+test("a visit to a remote pane counts while its machine reconnects", () => {
+  const view = fixture({ "mac/t1": { left: true } });
+  const remote = { agents: [remoteAgent], terminals: [remoteTerminal] };
+  view.update({ focus: otherPane, machines: machinesWith("ready"), ...remote });
+  view.update({ focus: otherPane, machines: machinesWith("unavailable"), ...remote });
+  view.update({ focus: remotePane, machines: machinesWith("loading"), ...remote });
+  assert.deepEqual(view.marks, {});
+});
+
+test("a machine removed and added again can restore its pane without a visit", () => {
+  const view = fixture({ "mac/t1": { left: true } });
+  const remote = { agents: [remoteAgent], terminals: [remoteTerminal] };
+  view.update({ focus: otherPane, machines: machinesWith("ready"), ...remote });
+  view.update({ focus: otherPane, agents: [], terminals: [] });
+  view.update({ focus: remotePane, machines: machinesWith("ready"), ...remote });
+  assert.ok(view.marks["mac/t1"]);
+});
+
+// Core names a shell as the foreground for the agent's whole life when the shell runs it
+// without job control (`sh -c`, a script) and for some PowerShell installs on Windows.
+for (const name of ["sh", "pwsh.exe"]) {
+  const behind = (pid, turn) => ({ ...terminal(pid, turn), foreground: { pid, name }, program: { shell: false } });
+  const codex = (status) => [{ ...agent(status), app: "codex" }];
+
+  test(`new work clears the mark of an agent that runs behind ${name}`, () => {
+    for (const finishedBetweenRenders of [false, true]) {
+      const view = fixture({});
+      view.update({ agents: codex("idle"), terminals: [behind(10, 4)] });
+      const { mark } = functionsFrom(new URL("./unread.js", import.meta.url), {
+        shared: () => view.marks,
+        setShared: (_key, next) => { view.marks = next; },
+        agents: () => codex("idle"),
+        terminals: () => [behind(10, 4)],
+        isForegroundShell,
+      }, ["mark"]);
+      mark("t1");
+      view.update({ agents: codex("idle"), terminals: [behind(10, 4)] });
+      assert.ok(view.marks.t1);
+      if (!finishedBetweenRenders) view.update({ agents: codex("working"), terminals: [behind(10, 4)] });
+      view.update({ agents: codex("idle"), terminals: [behind(10, 5)] });
+      assert.deepEqual(Object.keys(view.marks), []);
+    }
+  });
+
+  test(`an agent restored behind ${name} keeps its mark until it starts new work`, () => {
+    const view = fixture({ t1: { left: true, app: "codex", progress: { pid: 10, foregroundPid: 11, turn: 4 } } });
+    view.update({ agents: codex("working"), terminals: [behind(20, 4)] });
+    assert.ok(view.marks.t1);
+    view.update({ agents: codex("idle"), terminals: [behind(20, 5)] });
+    assert.deepEqual(view.marks.t1, { left: true, app: "codex" });
+    view.update({ agents: codex("idle"), terminals: [behind(20, 5)] });
+    assert.ok(view.marks.t1);
+    view.update({ agents: codex("working"), terminals: [behind(20, 5)] });
+    assert.deepEqual(view.marks, {});
+  });
+}
 
 test("Mark as read clears a mark and later updates do not restore it", () => {
   const view = fixture();
