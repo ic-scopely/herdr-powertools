@@ -5,6 +5,14 @@
 // one wrapper, under the same rule: a single agent child of the shell's single wrapper.
 export const isPowerShell = (name) => /^(?:pwsh|powershell)(?:\.exe)?$/i.test(name ?? "");
 
+// The app's program classification can already say Codex while Core has
+// temporarily still reported the terminal shell as the foreground process.
+export function isForegroundShell(terminal) {
+  const name = terminal?.foreground?.name?.split(/[\\/]/).at(-1);
+  return terminal?.program?.shell === true
+    || /^-?(?:sh|ash|bash|dash|fish|ksh|zsh|nu|tcsh|csh|cmd|powershell|pwsh)(?:\.exe)?$/i.test(name ?? "");
+}
+
 const agentKind = (name) => /^omp\.exe$/i.test(name) ? "omp" : /^claude\.exe$/i.test(name) ? "claude" : null;
 
 async function childrenOf(parents, run) {
